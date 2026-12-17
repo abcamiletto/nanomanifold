@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
-from conftest import awkward_quaternions, jax_x64, without_singularities
+from conftest import awkward_quaternions, without_singularities
 
 from nanomanifold import SE3, SO3
 from nanomanifold.common import get_namespace_by_name
@@ -278,7 +278,8 @@ def _awkward_gradients(case, backend):
         return [x.grad.numpy() for x in inputs]
 
     jax = pytest.importorskip("jax")
-    with jax_x64():
+    # jax >= 0.5 scopes float64 with jax.enable_x64, older versions with jax.experimental.enable_x64.
+    with jax.enable_x64(True) if hasattr(jax, "enable_x64") else jax.experimental.enable_x64():
         _, inputs = _inputs(case, 64, jax.numpy)
         loss = lambda *args: sum(out.sum() for out in _flatten(case.fn(*args, xp=jax.numpy)))  # noqa: E731
         return [np.asarray(g) for g in jax.grad(loss, argnums=tuple(range(len(inputs))))(*inputs)]

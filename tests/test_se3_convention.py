@@ -48,6 +48,8 @@ def test_se3_log_exp_support_xyzw():
     recovered = SE3.exp(tangent, convention="xyzw")
 
     assert np.allclose(np.array(SE3.to_matrix(recovered, convention="xyzw")), np.array(SE3.to_matrix(se3)), atol=1e-5)
+    assert np.allclose(np.array(SE3.adjoint(se3_xyzw, convention="xyzw")), np.array(SE3.adjoint(se3)), atol=1e-6)
+    assert np.allclose(np.array(SO3.adjoint(se3_xyzw[..., :4], convention="xyzw")), np.array(SO3.adjoint(se3[..., :4])), atol=1e-6)
 
 
 def test_se3_interpolation_and_means_support_xyzw():

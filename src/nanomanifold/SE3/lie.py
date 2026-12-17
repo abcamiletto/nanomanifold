@@ -1,12 +1,10 @@
-"""Lie-algebra maps of SE(3). Tangent vectors are ``(..., 6)`` arrays ``[ω, ρ]``: rotation first, then translation.
+"""Lie-algebra maps of SE(3): ``exp``/``log``, ``hat``/``vee``, ``adjoint``, and left/right Jacobians.
 
-``exp`` and ``log`` apply the left Jacobian ``V = I + A·ω̂ + B·ω̂²`` and its inverse to the translation, with
-coefficients that are functions of ``θ = |ω|``. Closed forms such as ``(θ - sin θ)/θ³`` lose about ``eps/θ²``
-relative to cancellation, and their gradients more, so below a window the coefficients come from their series in
-``θ²``, truncated after ``θ⁸``. The first dropped term is at most ``6.4e-9·θ¹⁰`` relative (the log coefficient's), so
-the series is exact to machine precision up to ``θ = (eps / 6.4e-9)^(1/10)``, which is 0.18 rad in float64. The
-window is capped at 1 rad: float32 gains nothing past it, and float16 would need the coefficients it underflows to
-subnormals.
+Tangent vectors are ``(..., 6)`` arrays ``[ω, ρ]``: rotation first, then translation. ``exp`` and ``log`` apply the
+SO(3) left Jacobian ``J_l(ω)`` and its inverse to the translation without forming the 3x3 matrix. The 6x6 SE(3) left
+Jacobian and its inverse are block lower-triangular with diagonal blocks ``J_l(ω)`` (or ``J_l(ω)⁻¹``) and off-diagonal
+block ``D(J_l(ω))[ρ]`` (or ``D(J_l(ω)⁻¹)[ρ]``), whose ``θ``-derivative coefficients switch to their series in ``θ²``
+below ``θ = 1`` where the closed forms would lose ``O(eps/θ⁴)`` to cancellation.
 """
 
 from types import ModuleType
@@ -14,46 +12,71 @@ from typing import Any
 
 from jaxtyping import Float
 
-from nanomanifold import SO3, common
+from nanomanifold import SO3
 from nanomanifold.common import get_namespace
+from nanomanifold.SO3.lie import _WINDOW_CAP, _apply, _left_jacobian_coeffs, _left_jacobian_inv_coeff, _matrix, _series
 from nanomanifold.SO3.primitives.quaternion import QuaternionConvention
 
-# Taylor coefficients in θ² of A = Σ (-θ²)ᵏ/(2k+2)! and B = Σ (-θ²)ᵏ/(2k+3)!.
-_A = (1 / 2, -1 / 24, 1 / 720, -1 / 40320, 1 / 3628800)
-_B = (1 / 6, -1 / 120, 1 / 5040, -1 / 362880, 1 / 39916800)
-# Taylor coefficients in θ² of C = Σ |B₂ₖ₊₂|·θ²ᵏ/(2k+2)!, B the Bernoulli numbers.
-_C = (1 / 12, 1 / 720, 1 / 30240, 1 / 1209600, 1 / 47900160)
+# Taylor coefficients in θ² of A₁ = 2·dA/d(θ²), B₁ = 2·dB/d(θ²) and C₁ = 2·dC/d(θ²); exact to float64 eps on θ ≤ 1.
+_A1 = (
+    -1 / 12,
+    1 / 180,
+    -1 / 6720,
+    1 / 453600,
+    -1 / 47900160,
+    1 / 7264857600,
+    -1 / 1494484992000,
+    1 / 400148356608000,
+    -1 / 135161222676480000,
+)
+_B1 = (
+    -1 / 60,
+    1 / 1260,
+    -1 / 60480,
+    1 / 4989600,
+    -1 / 622702080,
+    1 / 108972864000,
+    -1 / 25406244864000,
+    1 / 7602818775552000,
+    -1 / 2838385676206080000,
+)
+_C1 = (
+    1 / 360,
+    1 / 7560,
+    1 / 201600,
+    1 / 5987520,
+    691 / 130767436800,
+    1 / 6227020800,
+    3617 / 762187345920000,
+    43867 / 319318388573184000,
+    174611 / 44603203483238400000,
+    77683 / 705055001969590272000,
+)
 
 
 def exp(xi: Float[Any, "... 6"], *, convention: QuaternionConvention = "wxyz", xp: ModuleType | None = None) -> Float[Any, "... 7"]:
-    """Map se(3) tangent vectors ``[ω, ρ]`` ``(..., 6)`` to transforms ``(..., 7)``: ``[SO3.exp(ω), V ρ]``."""
+    """Map se(3) tangent vectors ``[ω, ρ]`` ``(..., 6)`` to transforms ``(..., 7)``: ``[SO3.exp(ω), J_l(ω) ρ]``."""
     if xp is None:
         xp = get_namespace(xi)
 
     omega = xi[..., :3]
     rho = xi[..., 3:6]
 
-    # V = I + A·ω̂ + B·ω̂², with A = (1 - cos θ)/θ² written as 2·sin²(θ/2)/θ², free of cancellation.
-    theta_sq, small, theta = _small_angle(omega, xp)
-    A = xp.where(small, _series(theta_sq, _A), 2.0 * xp.sin(theta / 2.0) ** 2 / theta**2)
-    B = xp.where(small, _series(theta_sq, _B), (theta - xp.sin(theta)) / theta**3)
+    A, B = _left_jacobian_coeffs(xp.sum(omega * omega, axis=-1, keepdims=True), xp)
     t = _apply(omega, A, B, rho, xp)
 
     return xp.concatenate([SO3.exp(omega, convention=convention, xp=xp), t], axis=-1)
 
 
 def log(T: Float[Any, "... 7"], *, convention: QuaternionConvention = "wxyz", xp: ModuleType | None = None) -> Float[Any, "... 6"]:
-    """Map transforms ``(..., 7)`` to se(3) tangent vectors ``[ω, ρ]`` ``(..., 6)``: ``[SO3.log(q), V⁻¹ t]``."""
+    """Map transforms ``(..., 7)`` to se(3) tangent vectors ``[ω, ρ]`` ``(..., 6)``: ``[SO3.log(q), J_l(ω)⁻¹ t]``."""
     if xp is None:
         xp = get_namespace(T)
 
     omega = SO3.log(T[..., :4], convention=convention, xp=xp)
     t = T[..., 4:7]
 
-    # V⁻¹ = I - ω̂/2 + C·ω̂², with C = (1 - (θ/2)·cot(θ/2))/θ²; θ ≤ π here, so sin(θ/2) > 0.
-    theta_sq, small, theta = _small_angle(omega, xp)
-    cot_half = xp.cos(theta / 2.0) / xp.sin(theta / 2.0)
-    C = xp.where(small, _series(theta_sq, _C), (1.0 - 0.5 * theta * cot_half) / theta**2)
+    C = _left_jacobian_inv_coeff(xp.sum(omega * omega, axis=-1, keepdims=True), xp)
     rho = _apply(omega, -0.5, C, t, xp)
 
     return xp.concatenate([omega, rho], axis=-1)
@@ -74,31 +97,78 @@ def vee(Xi: Float[Any, "... 4 4"], *, xp: ModuleType | None = None) -> Float[Any
     return xp.concatenate([SO3.vee(Xi[..., :3, :3], xp=xp), Xi[..., :3, 3]], axis=-1)
 
 
-def _small_angle(omega: Any, xp: ModuleType) -> tuple[Any, Any, Any]:
-    """Return ``θ²``, a mask of the angles inside the series window and ``θ`` set to 1 inside it, each ``(..., 1)``.
+def adjoint(T: Float[Any, "... 7"], *, convention: QuaternionConvention = "wxyz", xp: ModuleType | None = None) -> Float[Any, "... 6 6"]:
+    """6x6 adjoint matrices ``[[R, 0], [hat(t) @ R, R]]`` ``(..., 6, 6)`` transforming se(3) tangents ``[ω, ρ]``."""
+    if xp is None:
+        xp = get_namespace(T)
+    R = SO3.to_rotmat(T[..., :4], convention=convention, xp=xp)
+    t_hat = SO3.hat(T[..., 4:7], xp=xp)
+    return _block_lower(R, t_hat @ R, xp)
 
-    Closed forms divided by the returned ``θ`` stay finite in the masked branch, gradients included.
-    """
-    eps = common.safe_eps(omega.dtype, xp, scale=1.0)
-    window = min((eps / 6.4e-9) ** 0.1, 1.0)
+
+def left_jacobian(xi: Float[Any, "... 6"], *, xp: ModuleType | None = None) -> Float[Any, "... 6 6"]:
+    """Left Jacobian ``J_l(ξ)`` ``(..., 6, 6)`` of SE(3), so ``exp(ξ + δξ) ≈ exp(J_l(ξ) δξ) @ exp(ξ)``."""
+    if xp is None:
+        xp = get_namespace(xi)
+
+    omega = xi[..., :3]
+    rho = xi[..., 3:6]
     theta_sq = xp.sum(omega * omega, axis=-1, keepdims=True)
-    small = theta_sq < window**2
-    theta = xp.sqrt(xp.where(small, xp.ones_like(theta_sq), theta_sq))
-    return theta_sq, small, theta
+    A, B = _left_jacobian_coeffs(theta_sq, xp)
+    J = _matrix(omega, A, B, xp)
+
+    # Q = D(J_l(ω))[ρ] = A·ρ̂ + B·(ω̂ρ̂ + ρ̂ω̂) + (ω·ρ)·(A₁·ω̂ + B₁·ω̂²).
+    # Above _WINDOW_CAP, A and B are already in their closed forms, so A₁ and B₁ reuse them directly.
+    small = theta_sq < _WINDOW_CAP**2
+    safe_sq = xp.where(small, xp.ones_like(theta_sq), theta_sq)
+    theta = xp.sqrt(safe_sq)
+    A1 = xp.where(small, _series(theta_sq, _A1), (xp.sin(theta) / theta - 2.0 * A) / safe_sq)
+    B1 = xp.where(small, _series(theta_sq, _B1), (A - 3.0 * B) / safe_sq)
+
+    W = SO3.hat(omega, xp=xp)
+    P = SO3.hat(rho, xp=xp)
+    dot = xp.sum(omega * rho, axis=-1, keepdims=True)
+    Q = A[..., None] * P + B[..., None] * (W @ P + P @ W) + (dot * A1)[..., None] * W + (dot * B1)[..., None] * (W @ W)
+    return _block_lower(J, Q, xp)
 
 
-def _series(theta_sq: Any, coefficients: tuple[float, ...]) -> Any:
-    """Evaluate ``Σₖ coefficients[k]·θ^(2k)`` by Horner's rule."""
-    result = coefficients[-1]
-    for c in coefficients[-2::-1]:
-        result = c + theta_sq * result
-    return result
+def right_jacobian(xi: Float[Any, "... 6"], *, xp: ModuleType | None = None) -> Float[Any, "... 6 6"]:
+    """Right Jacobian ``J_r(ξ) = J_l(-ξ)`` ``(..., 6, 6)`` of SE(3), so ``exp(ξ + δξ) ≈ exp(ξ) @ exp(J_r(ξ) δξ)``."""
+    return left_jacobian(-xi, xp=xp)
 
 
-def _apply(omega: Any, a: Any, b: Any, v: Any, xp: ModuleType) -> Any:
-    """Return ``(I + a·ω̂ + b·ω̂²) v = v + ω × (a·v + b·(ω × v))`` for ``a``, ``b`` of shape ``(..., 1)``.
+def left_jacobian_inv(xi: Float[Any, "... 6"], *, xp: ModuleType | None = None) -> Float[Any, "... 6 6"]:
+    """Inverse left Jacobian ``J_l(ξ)⁻¹`` ``(..., 6, 6)`` of SE(3); nonsingular for ``|ω| < 2π``."""
+    if xp is None:
+        xp = get_namespace(xi)
 
-    Two cross products instead of the 3x3 matrix: no ``hat``, identity or batched ``matmul``. Adding ``v`` last keeps
-    small angles more accurate than the matrix; near π the matrix is ~0.3 ulp better at p99, in every dtype.
-    """
-    return v + common.cross(omega, a * v + b * common.cross(omega, v, xp), xp)
+    omega = xi[..., :3]
+    rho = xi[..., 3:6]
+    theta_sq = xp.sum(omega * omega, axis=-1, keepdims=True)
+    C = _left_jacobian_inv_coeff(theta_sq, xp)
+    J_inv = _matrix(omega, -0.5, C, xp)
+
+    # Q_inv = D(J_l(ω)⁻¹)[ρ] = -ρ̂/2 + C·(ω̂ρ̂ + ρ̂ω̂) + (ω·ρ)·C₁·ω̂².
+    # Above _WINDOW_CAP, C is already in its closed form, so C₁ reuses it directly.
+    small = theta_sq < _WINDOW_CAP**2
+    safe_sq = xp.where(small, xp.ones_like(theta_sq), theta_sq)
+    sin_half = xp.sin(xp.sqrt(safe_sq) / 2.0)
+    C1 = xp.where(small, _series(theta_sq, _C1), (0.25 / (sin_half * sin_half) - 1.0 / safe_sq - C) / safe_sq)
+
+    W = SO3.hat(omega, xp=xp)
+    P = SO3.hat(rho, xp=xp)
+    dot = xp.sum(omega * rho, axis=-1, keepdims=True)
+    Q_inv = -0.5 * P + C[..., None] * (W @ P + P @ W) + (dot * C1)[..., None] * (W @ W)
+    return _block_lower(J_inv, Q_inv, xp)
+
+
+def right_jacobian_inv(xi: Float[Any, "... 6"], *, xp: ModuleType | None = None) -> Float[Any, "... 6 6"]:
+    """Inverse right Jacobian ``J_r(ξ)⁻¹ = J_l(-ξ)⁻¹`` ``(..., 6, 6)`` of SE(3); nonsingular for ``|ω| < 2π``."""
+    return left_jacobian_inv(-xi, xp=xp)
+
+
+def _block_lower(diag: Any, off: Any, xp: ModuleType) -> Any:
+    """Assemble the 6x6 block lower-triangular matrix ``[[diag, 0], [off, diag]]``."""
+    top = xp.concatenate([diag, xp.zeros_like(diag)], axis=-1)
+    bottom = xp.concatenate([off, diag], axis=-1)
+    return xp.concatenate([top, bottom], axis=-2)

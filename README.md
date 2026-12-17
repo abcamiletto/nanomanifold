@@ -133,6 +133,9 @@ every function accepts `xp=` for the backend, and those that read or write quate
 | `distance(r1, r2, rep="quat", rep_kwargs={})`                    | `-> (...)`, angle in `[0, π]`                    |
 | `log(q)` / `exp(w)`                                              | `(...,4) <-> (...,3)`                            |
 | `hat(w)` / `vee(W)`                                              | `(...,3) <-> (...,3,3)`                          |
+| `adjoint(q)`                                                     | `(...,4) -> (...,3,3)`                           |
+| `left_jacobian(w)` / `right_jacobian(w)`                         | `(...,3) -> (...,3,3)`                           |
+| `left_jacobian_inv(w)` / `right_jacobian_inv(w)`                 | `(...,3) -> (...,3,3)`                           |
 | `weighted_mean(qs, weights)` / `mean(qs)`                        | `N` arrays `(...,4)`, `(...,N)` -> `(...,4)`     |
 
 ### SE3
@@ -150,6 +153,9 @@ every function accepts `xp=` for the backend, and those that read or write quate
 | `slerp(T1, T2, t)`                                               | `(...,7), (...,7), (...,N) -> (...,N,7)`         |
 | `log(T)` / `exp(xi)`                                             | `(...,7) <-> (...,6)`                            |
 | `hat(xi)` / `vee(Xi)`                                            | `(...,6) <-> (...,4,4)`                          |
+| `adjoint(T)`                                                     | `(...,7) -> (...,6,6)`                           |
+| `left_jacobian(xi)` / `right_jacobian(xi)`                       | `(...,6) -> (...,6,6)`                           |
+| `left_jacobian_inv(xi)` / `right_jacobian_inv(xi)`               | `(...,6) -> (...,6,6)`                           |
 | `weighted_mean(Ts, weights)` / `mean(Ts)`                        | `N` arrays `(...,7)`, `(...,N)` -> `(...,7)`     |
 
 ## Backends and compilation

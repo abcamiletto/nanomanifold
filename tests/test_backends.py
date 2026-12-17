@@ -125,6 +125,11 @@ CASES = [
     Case("SO3.exp", lambda w, xp: SO3.exp(w, xp=xp), lambda q: (SO3.log(q),), _rotmat),
     Case("SO3.hat", lambda w, xp: SO3.hat(w, xp=xp), lambda q: (SO3.log(q),)),
     Case("SO3.vee", lambda m, xp: SO3.vee(m, xp=xp), lambda q: (SO3.hat(SO3.log(q)),)),
+    Case("SO3.adjoint", lambda q, xp: SO3.adjoint(q, xp=xp), lambda q: (q,)),
+    Case("SO3.left_jacobian", lambda w, xp: SO3.left_jacobian(w, xp=xp), lambda q: (SO3.log(q),)),
+    Case("SO3.right_jacobian", lambda w, xp: SO3.right_jacobian(w, xp=xp), lambda q: (SO3.log(q),)),
+    Case("SO3.left_jacobian_inv", lambda w, xp: SO3.left_jacobian_inv(w, xp=xp), lambda q: (SO3.log(q),)),
+    Case("SO3.right_jacobian_inv", lambda w, xp: SO3.right_jacobian_inv(w, xp=xp), lambda q: (SO3.log(q),)),
     Case(
         "SO3.weighted_mean",
         lambda a, b, w, xp: SO3.weighted_mean([a, b], w, xp=xp),
@@ -167,6 +172,11 @@ CASES = [
     Case("SE3.exp", lambda xi, xp: SE3.exp(xi, xp=xp), lambda q: (SE3.log(_se3(q)),), _se3_matrix),
     Case("SE3.hat", lambda xi, xp: SE3.hat(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
     Case("SE3.vee", lambda m, xp: SE3.vee(m, xp=xp), lambda q: (SE3.hat(SE3.log(_se3(q))),)),
+    Case("SE3.adjoint", lambda T, xp: SE3.adjoint(T, xp=xp), lambda q: (_se3(q),)),
+    Case("SE3.left_jacobian", lambda xi, xp: SE3.left_jacobian(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
+    Case("SE3.right_jacobian", lambda xi, xp: SE3.right_jacobian(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
+    Case("SE3.left_jacobian_inv", lambda xi, xp: SE3.left_jacobian_inv(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
+    Case("SE3.right_jacobian_inv", lambda xi, xp: SE3.right_jacobian_inv(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
     Case(
         "SE3.weighted_mean",
         lambda a, b, w, xp: SE3.weighted_mean([a, b], w, xp=xp),

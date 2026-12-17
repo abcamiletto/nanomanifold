@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 import numpy as np
 import pytest
 
@@ -91,3 +93,11 @@ def random_se3(batch_dims=(), precision=32):
 
 def identity_se3(batch_dims=(), precision=32):
     return np.concatenate([identity_quaternion(batch_dims, precision), np.zeros((*batch_dims, 3), dtype=f"float{precision}")], axis=-1)
+
+
+def jax_x64(enabled=True):
+    """Context manager enabling float64 in JAX across 0.4 and 0.5+."""
+    if not enabled:
+        return nullcontext()
+    jax = pytest.importorskip("jax")
+    return jax.enable_x64(True) if hasattr(jax, "enable_x64") else jax.experimental.enable_x64()

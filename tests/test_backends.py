@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
-from conftest import awkward_quaternions, without_singularities
+from conftest import awkward_quaternions, jax_x64, without_singularities
 
 from nanomanifold import SE3, SO3
 from nanomanifold.common import get_namespace_by_name
@@ -125,6 +125,11 @@ CASES = [
     Case("SO3.exp", lambda w, xp: SO3.exp(w, xp=xp), lambda q: (SO3.log(q),), _rotmat),
     Case("SO3.hat", lambda w, xp: SO3.hat(w, xp=xp), lambda q: (SO3.log(q),)),
     Case("SO3.vee", lambda m, xp: SO3.vee(m, xp=xp), lambda q: (SO3.hat(SO3.log(q)),)),
+    Case("SO3.adjoint", lambda q, xp: SO3.adjoint(q, xp=xp), lambda q: (q,)),
+    Case("SO3.left_jacobian", lambda w, xp: SO3.left_jacobian(w, xp=xp), lambda q: (SO3.log(q),)),
+    Case("SO3.right_jacobian", lambda w, xp: SO3.right_jacobian(w, xp=xp), lambda q: (SO3.log(q),)),
+    Case("SO3.left_jacobian_inv", lambda w, xp: SO3.left_jacobian_inv(w, xp=xp), lambda q: (SO3.log(q),)),
+    Case("SO3.right_jacobian_inv", lambda w, xp: SO3.right_jacobian_inv(w, xp=xp), lambda q: (SO3.log(q),)),
     Case(
         "SO3.weighted_mean",
         lambda a, b, w, xp: SO3.weighted_mean([a, b], w, xp=xp),
@@ -167,6 +172,11 @@ CASES = [
     Case("SE3.exp", lambda xi, xp: SE3.exp(xi, xp=xp), lambda q: (SE3.log(_se3(q)),), _se3_matrix),
     Case("SE3.hat", lambda xi, xp: SE3.hat(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
     Case("SE3.vee", lambda m, xp: SE3.vee(m, xp=xp), lambda q: (SE3.hat(SE3.log(_se3(q))),)),
+    Case("SE3.adjoint", lambda T, xp: SE3.adjoint(T, xp=xp), lambda q: (_se3(q),)),
+    Case("SE3.left_jacobian", lambda xi, xp: SE3.left_jacobian(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
+    Case("SE3.right_jacobian", lambda xi, xp: SE3.right_jacobian(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
+    Case("SE3.left_jacobian_inv", lambda xi, xp: SE3.left_jacobian_inv(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
+    Case("SE3.right_jacobian_inv", lambda xi, xp: SE3.right_jacobian_inv(xi, xp=xp), lambda q: (SE3.log(_se3(q)),)),
     Case(
         "SE3.weighted_mean",
         lambda a, b, w, xp: SE3.weighted_mean([a, b], w, xp=xp),
@@ -268,8 +278,7 @@ def _awkward_gradients(case, backend):
         return [x.grad.numpy() for x in inputs]
 
     jax = pytest.importorskip("jax")
-    # jax >= 0.5 scopes float64 with jax.enable_x64, older versions with jax.experimental.enable_x64.
-    with jax.enable_x64(True) if hasattr(jax, "enable_x64") else jax.experimental.enable_x64():
+    with jax_x64():
         _, inputs = _inputs(case, 64, jax.numpy)
         loss = lambda *args: sum(out.sum() for out in _flatten(case.fn(*args, xp=jax.numpy)))  # noqa: E731
         return [np.asarray(g) for g in jax.grad(loss, argnums=tuple(range(len(inputs))))(*inputs)]

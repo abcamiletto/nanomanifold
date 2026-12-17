@@ -111,6 +111,7 @@ def _valid_args():
         "slerp": (q, q, t),
         "log": (q,),
         "exp": (q[..., 1:],),
+        "adjoint": (q,),
         "weighted_mean": ([q, q], w),
         "mean": ([q, q],),
     }
@@ -128,6 +129,7 @@ def _valid_args():
         "slerp": (T, T, t),
         "log": (T,),
         "exp": (T[..., 1:],),
+        "adjoint": (T,),
         "weighted_mean": ([T, T], w),
         "mean": ([T, T],),
     }
